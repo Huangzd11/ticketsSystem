@@ -54,7 +54,9 @@ class UserService:
         if user.status == 0:
             raise ValueError("账户已被禁用")
 
-        return create_access_token({"user_id": user.id, "username": user.username})
+        return create_access_token({
+            "user_id": user.id, "username": user.username, "role": user.role,
+        })
 
     async def get_user_by_id(self, user_id: int) -> User | None:
         """根据 ID 获取用户"""

@@ -27,6 +27,10 @@ htmlcov/
 .env
 .env.local
 
+# 运行时文件
+logs/
+pids/
+
 # 系统文件
 .DS_Store
 Thumbs.db

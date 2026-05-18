@@ -46,3 +46,23 @@ async def get_current_user_id(
             detail="无效的认证凭证",
         )
     return user_id
+
+
+async def require_admin(
+    token: Annotated[str, Depends(oauth2_scheme)],
+) -> int:
+    """FastAPI 依赖注入: 要求管理员角色，返回 user_id"""
+    payload = decode_access_token(token)
+    user_id: int | None = payload.get("user_id")
+    role: str = payload.get("role", "user")
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="无效的认证凭证",
+        )
+    if role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="需要管理员权限",
+        )
+    return user_id

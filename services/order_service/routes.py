@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.database import get_db
+from services.common.redis_client import get_redis
 from services.common.schemas.order import OrderResponse
 from services.common.middleware.auth import get_current_user_id
 from services.order_service.service import OrderService
@@ -38,7 +39,8 @@ async def cancel_order(
     user_id: Annotated[int, Depends(get_current_user_id)],
     db: AsyncSession = Depends(get_db),
 ):
-    svc = OrderService(db)
+    redis = await get_redis()
+    svc = OrderService(db, redis=redis)
     order = await svc.get_order(order_id)
     if not order or order.user_id != user_id:
         raise HTTPException(status_code=404, detail="订单不存在")

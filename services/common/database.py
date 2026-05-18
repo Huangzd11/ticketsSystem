@@ -55,6 +55,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 async def init_db() -> None:
     """创建所有表（开发环境使用）"""
+    import services.common.models  # noqa: F401 确保所有模型注册到 metadata
     engine = get_engine()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

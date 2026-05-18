@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy import (
     String, Integer, DateTime, Numeric, Text, ForeignKey, func,
 )
@@ -12,15 +14,15 @@ class Event(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     venue: Mapped[str] = mapped_column(String(200), nullable=False)
-    start_time: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
-    end_time: Mapped[str] = mapped_column(DateTime(timezone=True), nullable=False)
-    sale_start_time: Mapped[str] = mapped_column(
+    start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    sale_start_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, comment="开售时间"
     )
     status: Mapped[int] = mapped_column(
         Integer, default=0, comment="0=未发布 1=已发布 2=已结束"
     )
-    created_at: Mapped[str] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 

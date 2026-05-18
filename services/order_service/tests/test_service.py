@@ -81,7 +81,7 @@ class TestCreateOrder:
 
 
 class TestOrderStatus:
-    async def test_cancel_order_restores_stock(self, db_session: AsyncSession):
+    async def test_cancel_order_restores_db_stock(self, db_session: AsyncSession):
         user, event, tt = await _setup_event_data(db_session)
         svc = OrderService(db_session)
         order = await svc.create_order(
@@ -97,6 +97,23 @@ class TestOrderStatus:
 
         await db_session.refresh(order)
         assert order.status == 2  # 已取消
+
+    async def test_cancel_order_restores_redis_stock(self, db_session: AsyncSession, mock_redis):
+        """取消订单时应回补 Redis 库存并移除用户购买记录"""
+        user, event, tt = await _setup_event_data(db_session)
+        svc = OrderService(db_session, redis=mock_redis)
+        order = await svc.create_order(
+            user_id=user.id, event_id=event.id,
+            ticket_type_id=tt.id, quantity=1,
+        )
+        await svc.cancel_order(order.id)
+
+        mock_redis.incrby.assert_called_once_with(
+            f"stock:{event.id}:{tt.id}", 1
+        )
+        mock_redis.hincrby.assert_called_once_with(
+            f"purchased:{event.id}:{tt.id}", str(user.id), -1
+        )
 
     async def test_mark_order_paid(self, db_session: AsyncSession):
         user, event, tt = await _setup_event_data(db_session)
@@ -139,7 +156,6 @@ class TestExpireOrders:
             user_id=user.id, event_id=event.id,
             ticket_type_id=tt.id, quantity=1,
         )
-        # 手动设置过期时间为过去
         order.expired_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         await db_session.flush()
 
@@ -149,3 +165,19 @@ class TestExpireOrders:
         assert order.status == 2
         await db_session.refresh(tt)
         assert tt.remaining_stock == 100
+
+    async def test_expire_unpaid_orders_restores_redis(self, db_session: AsyncSession, mock_redis):
+        """过期订单清理时应回补 Redis 库存"""
+        user, event, tt = await _setup_event_data(db_session)
+        svc = OrderService(db_session, redis=mock_redis)
+        order = await svc.create_order(
+            user_id=user.id, event_id=event.id,
+            ticket_type_id=tt.id, quantity=1,
+        )
+        order.expired_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        await db_session.flush()
+
+        await svc.expire_unpaid_orders()
+        mock_redis.incrby.assert_called_once_with(
+            f"stock:{event.id}:{tt.id}", 1
+        )

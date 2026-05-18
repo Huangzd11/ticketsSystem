@@ -7,7 +7,7 @@ from services.common.redis_client import get_redis
 from services.common.schemas.event import (
     EventCreate, EventUpdate, EventResponse,
 )
-from services.common.middleware.auth import get_current_user_id
+from services.common.middleware.auth import get_current_user_id, require_admin
 from services.event_service.service import EventService
 
 router = APIRouter(prefix="/api/events", tags=["活动"])
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api/events", tags=["活动"])
 @router.post("/", response_model=EventResponse, status_code=201)
 async def create_event(
     body: EventCreate,
-    _user_id: Annotated[int, Depends(get_current_user_id)],
+    _user_id: Annotated[int, Depends(require_admin)],
     db: AsyncSession = Depends(get_db),
 ):
     svc = EventService(db)
@@ -54,7 +54,7 @@ async def get_event(event_id: int, db: AsyncSession = Depends(get_db)):
 async def update_event(
     event_id: int,
     body: EventUpdate,
-    _user_id: Annotated[int, Depends(get_current_user_id)],
+    _user_id: Annotated[int, Depends(require_admin)],
     db: AsyncSession = Depends(get_db),
 ):
     svc = EventService(db)
@@ -67,7 +67,7 @@ async def update_event(
 @router.post("/{event_id}/preheat", status_code=204)
 async def preheat_stock(
     event_id: int,
-    _user_id: Annotated[int, Depends(get_current_user_id)],
+    _user_id: Annotated[int, Depends(require_admin)],
     db: AsyncSession = Depends(get_db),
 ):
     """将活动库存预热到 Redis"""

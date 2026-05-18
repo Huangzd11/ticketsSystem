@@ -10,25 +10,27 @@ from services.common.config import get_settings
 
 
 class OrderService:
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, redis=None):
         self.session = session
+        self.redis = redis
 
     async def create_order(
         self, user_id: int, event_id: int,
         ticket_type_id: int, quantity: int,
     ) -> Order:
         """创建订单并扣减数据库库存（MQ 消费者调用）"""
-        # 查询票种获取价格和库存
-        result = await self.session.execute(
-            select(TicketType).where(TicketType.id == ticket_type_id)
+        # 原子扣减库存：只有 remaining_stock >= quantity 时才生效
+        stmt = (
+            update(TicketType)
+            .where(TicketType.id == ticket_type_id, TicketType.remaining_stock >= quantity)
+            .values(remaining_stock=TicketType.remaining_stock - quantity)
+            .returning(TicketType.price)
         )
-        ticket_type = result.scalar_one_or_none()
-        if not ticket_type or ticket_type.remaining_stock < quantity:
+        result = await self.session.execute(stmt)
+        row = result.first()
+        if row is None:
             raise ValueError("库存不足")
-
-        # 扣减数据库库存
-        ticket_type.remaining_stock -= quantity
-        await self.session.flush()
+        price = row[0]
 
         settings = get_settings()
         order = Order(
@@ -37,7 +39,7 @@ class OrderService:
             event_id=event_id,
             ticket_type_id=ticket_type_id,
             quantity=quantity,
-            total_price=float(ticket_type.price) * quantity,
+            total_price=float(price) * quantity,
             status=0,
             expired_at=datetime.now(timezone.utc)
             + timedelta(minutes=settings.payment_timeout_minutes),
@@ -76,7 +78,7 @@ class OrderService:
         return order
 
     async def cancel_order(self, order_id: int) -> Order:
-        """取消订单并回补库存"""
+        """取消订单并回补库存（DB + Redis）"""
         order = await self.get_order(order_id)
         if not order:
             raise ValueError("订单不存在")
@@ -85,17 +87,30 @@ class OrderService:
 
         order.status = 2
 
-        # 回补数据库库存
-        result = await self.session.execute(
-            select(TicketType).where(TicketType.id == order.ticket_type_id)
+        # 原子回补数据库库存
+        await self.session.execute(
+            update(TicketType)
+            .where(TicketType.id == order.ticket_type_id)
+            .values(remaining_stock=TicketType.remaining_stock + order.quantity)
         )
-        ticket_type = result.scalar_one()
-        ticket_type.remaining_stock += order.quantity
         await self.session.flush()
+
+        await self._restore_redis_stock(order)
         return order
 
+    async def _restore_redis_stock(self, order: Order) -> None:
+        """回补 Redis 库存并减少用户购买记录"""
+        if self.redis is None:
+            return
+        stock_key = f"stock:{order.event_id}:{order.ticket_type_id}"
+        purchased_key = f"purchased:{order.event_id}:{order.ticket_type_id}"
+        await self.redis.incrby(stock_key, order.quantity)
+        new_count = await self.redis.hincrby(purchased_key, str(order.user_id), -order.quantity)
+        if new_count <= 0:
+            await self.redis.hdel(purchased_key, str(order.user_id))
+
     async def expire_unpaid_orders(self) -> int:
-        """将过期未支付的订单自动取消并回补库存"""
+        """将过期未支付的订单自动取消并回补库存（DB + Redis）"""
         now = datetime.now(timezone.utc)
         result = await self.session.execute(
             select(Order).where(Order.status == 0, Order.expired_at <= now)
@@ -104,11 +119,12 @@ class OrderService:
 
         for order in expired_orders:
             order.status = 2
-            tt_result = await self.session.execute(
-                select(TicketType).where(TicketType.id == order.ticket_type_id)
+            await self.session.execute(
+                update(TicketType)
+                .where(TicketType.id == order.ticket_type_id)
+                .values(remaining_stock=TicketType.remaining_stock + order.quantity)
             )
-            ticket_type = tt_result.scalar_one()
-            ticket_type.remaining_stock += order.quantity
+            await self._restore_redis_stock(order)
 
         await self.session.flush()
         return len(expired_orders)

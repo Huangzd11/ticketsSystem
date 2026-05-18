@@ -16,13 +16,14 @@ def set_notify_service(svc):
 
 
 async def on_notification(message: IncomingMessage) -> None:
-    """处理通知消息"""
-    async with message.process():
-        try:
-            body = json.loads(message.body)
-            user_id = body.get("user_id")
-            if user_id and _notify_service:
-                await _notify_service.notify_user(user_id, body)
-                logger.info(f"通知推送成功: user_id={user_id}")
-        except Exception as e:
-            logger.error(f"通知推送失败: {e}")
+    """处理通知消息，失败时 nack 并重入队列"""
+    try:
+        body = json.loads(message.body)
+        user_id = body.get("user_id")
+        if user_id and _notify_service:
+            await _notify_service.notify_user(user_id, body)
+            logger.info(f"通知推送成功: user_id={user_id}")
+        await message.ack()
+    except Exception as e:
+        logger.error(f"通知推送失败: {e}")
+        await message.nack(requeue=True)

@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.database import get_db
+from services.common.redis_client import get_redis
 from services.common.schemas.order import PaymentRequest, PaymentResponse
 from services.common.middleware.auth import get_current_user_id
 from services.payment_service.service import PaymentService
@@ -52,7 +53,8 @@ async def refund(
     _user_id: Annotated[int, Depends(get_current_user_id)],
     db: AsyncSession = Depends(get_db),
 ):
-    svc = PaymentService(db)
+    redis = await get_redis()
+    svc = PaymentService(db, redis=redis)
     try:
         return await svc.refund(order_id=order_id)
     except ValueError as e:

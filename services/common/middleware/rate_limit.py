@@ -47,12 +47,25 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._script_sha: str | None = None
 
     async def dispatch(self, request: Request, call_next):
+        import time
+
+        # 优先使用用户维度限流（从 Authorization header 提取），回退到 IP
         client_ip = request.client.host if request.client else "unknown"
         limit_key = f"rate_limit:{client_ip}"
 
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.startswith("Bearer "):
+            from services.common.middleware.auth import decode_access_token
+            try:
+                payload = decode_access_token(auth_header[7:])
+                user_id = payload.get("user_id")
+                if user_id:
+                    limit_key = f"rate_limit:user:{user_id}"
+            except HTTPException:
+                pass
+
         try:
             rd = await get_redis()
-            import time
             now = time.time()
 
             if self._script_sha is None:

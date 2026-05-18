@@ -44,8 +44,10 @@ def mock_redis():
     rd.get = AsyncMock(return_value=None)
     rd.set = AsyncMock(return_value=True)
     rd.delete = AsyncMock(return_value=1)
-    rd.sismember = AsyncMock(return_value=False)
-    rd.sadd = AsyncMock(return_value=1)
+    rd.incrby = AsyncMock(return_value=1)
+    rd.hget = AsyncMock(return_value=None)
+    rd.hincrby = AsyncMock(return_value=0)
+    rd.hdel = AsyncMock(return_value=1)
     rd.evalsha = AsyncMock(return_value=1)
     rd.script_load = AsyncMock(return_value="faksha")
     return rd

@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.common.models.order import Order, Payment
@@ -6,8 +6,9 @@ from services.common.models.event import TicketType
 
 
 class PaymentService:
-    def __init__(self, session: AsyncSession):
+    def __init__(self, session: AsyncSession, redis=None):
         self.session = session
+        self.redis = redis
 
     async def create_payment(self, order_id: int, payment_method: str) -> Payment:
         """发起支付"""
@@ -56,7 +57,7 @@ class PaymentService:
         return payment
 
     async def refund(self, order_id: int) -> dict:
-        """退款"""
+        """退款并回补库存（DB + Redis）"""
         result = await self.session.execute(
             select(Order).where(Order.id == order_id)
         )
@@ -68,12 +69,21 @@ class PaymentService:
 
         order.status = 3
 
-        # 回补库存
-        tt_result = await self.session.execute(
-            select(TicketType).where(TicketType.id == order.ticket_type_id)
+        # 原子回补数据库库存
+        await self.session.execute(
+            update(TicketType)
+            .where(TicketType.id == order.ticket_type_id)
+            .values(remaining_stock=TicketType.remaining_stock + order.quantity)
         )
-        ticket_type = tt_result.scalar_one()
-        ticket_type.remaining_stock += order.quantity
+
+        # 回补 Redis 库存
+        if self.redis is not None:
+            stock_key = f"stock:{order.event_id}:{order.ticket_type_id}"
+            purchased_key = f"purchased:{order.event_id}:{order.ticket_type_id}"
+            await self.redis.incrby(stock_key, order.quantity)
+            new_count = await self.redis.hincrby(purchased_key, str(order.user_id), -order.quantity)
+            if new_count <= 0:
+                await self.redis.hdel(purchased_key, str(order.user_id))
 
         await self.session.flush()
         return {"status": "refunded", "order_id": order_id}

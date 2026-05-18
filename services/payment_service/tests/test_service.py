@@ -127,6 +127,23 @@ class TestRefund:
         await db_session.refresh(order)
         assert order.status == 3  # 已退款
 
+    async def test_refund_restores_redis_stock(self, db_session: AsyncSession, mock_redis):
+        """退款时应回补 Redis 库存"""
+        order = await _setup_order(db_session)
+        svc = PaymentService(db_session, redis=mock_redis)
+        payment = await svc.create_payment(
+            order_id=order.id, payment_method="alipay"
+        )
+        await svc.handle_callback(
+            payment_id=payment.id, success=True, transaction_id="TX_REDIS"
+        )
+        await svc.refund(order_id=order.id)
+
+        mock_redis.incrby.assert_called_once_with(
+            f"stock:{order.event_id}:{order.ticket_type_id}", order.quantity
+        )
+        mock_redis.hincrby.assert_called_once()
+
     async def test_refund_unpaid_order(self, db_session: AsyncSession):
         order = await _setup_order(db_session)
         svc = PaymentService(db_session)

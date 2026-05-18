@@ -53,7 +53,7 @@ class TestFullTicketFlow:
 
         # 5. 创建订单（模拟抢票成功后 MQ 消费者的行为）
         vip_ticket = event.ticket_types[0]
-        order_svc = OrderService(db_session)
+        order_svc = OrderService(db_session, redis=mock_redis)
         order = await order_svc.create_order(
             user_id=user.id,
             event_id=event.id,
@@ -68,7 +68,7 @@ class TestFullTicketFlow:
         assert vip_ticket.remaining_stock == 99
 
         # 7. 发起支付
-        pay_svc = PaymentService(db_session)
+        pay_svc = PaymentService(db_session, redis=mock_redis)
         payment = await pay_svc.create_payment(
             order_id=order.id, payment_method="alipay"
         )
@@ -85,8 +85,8 @@ class TestFullTicketFlow:
         await db_session.refresh(payment)
         assert payment.status == 1
 
-    async def test_order_timeout_flow(self, db_session: AsyncSession):
-        """测试订单超时取消并回补库存"""
+    async def test_order_timeout_flow(self, db_session: AsyncSession, mock_redis):
+        """测试订单超时取消并回补库存（DB + Redis）"""
         user_svc = UserService(db_session)
         user = await user_svc.register(
             username="timeout_user", phone="13900009999", password="pass123"
@@ -105,7 +105,7 @@ class TestFullTicketFlow:
         )
         tt = event.ticket_types[0]
 
-        order_svc = OrderService(db_session)
+        order_svc = OrderService(db_session, redis=mock_redis)
         order = await order_svc.create_order(
             user_id=user.id, event_id=event.id,
             ticket_type_id=tt.id, quantity=1,
@@ -113,7 +113,6 @@ class TestFullTicketFlow:
         await db_session.refresh(tt)
         assert tt.remaining_stock == 9
 
-        # 模拟超时
         order.expired_at = datetime.now(timezone.utc) - timedelta(minutes=1)
         await db_session.flush()
 
@@ -121,10 +120,13 @@ class TestFullTicketFlow:
         assert expired_count == 1
 
         await db_session.refresh(tt)
-        assert tt.remaining_stock == 10  # 库存回补
+        assert tt.remaining_stock == 10  # DB 库存回补
 
-    async def test_refund_flow(self, db_session: AsyncSession):
-        """测试退款并回补库存"""
+        # Redis 库存也应该回补
+        mock_redis.incrby.assert_called_once()
+
+    async def test_refund_flow(self, db_session: AsyncSession, mock_redis):
+        """测试退款并回补库存（DB + Redis）"""
         user_svc = UserService(db_session)
         user = await user_svc.register(
             username="refund_user", phone="13700007777", password="pass123"
@@ -143,7 +145,7 @@ class TestFullTicketFlow:
         )
         tt = event.ticket_types[0]
 
-        order_svc = OrderService(db_session)
+        order_svc = OrderService(db_session, redis=mock_redis)
         order = await order_svc.create_order(
             user_id=user.id, event_id=event.id,
             ticket_type_id=tt.id, quantity=2,
@@ -152,7 +154,7 @@ class TestFullTicketFlow:
         assert tt.remaining_stock == 48
 
         # 支付
-        pay_svc = PaymentService(db_session)
+        pay_svc = PaymentService(db_session, redis=mock_redis)
         payment = await pay_svc.create_payment(
             order_id=order.id, payment_method="wechat"
         )
@@ -165,7 +167,10 @@ class TestFullTicketFlow:
         assert result["status"] == "refunded"
 
         await db_session.refresh(tt)
-        assert tt.remaining_stock == 50  # 库存完全回补
+        assert tt.remaining_stock == 50  # DB 库存完全回补
 
         await db_session.refresh(order)
         assert order.status == 3  # 已退款
+
+        # Redis 库存也应该回补
+        mock_redis.incrby.assert_called_once()
